@@ -3,8 +3,11 @@ import { useAuth } from "../../auth/useAuth";
 import type { UnsavedGuard } from "../../hooks/useUnsavedGuard";
 import styles from './account.module.css';
 import { Button } from "../ui/Button";
-import { LogIn, LogOut, User } from "lucide-react";
+import { LogIn, LogOut, Upload, User } from "lucide-react";
 import { AuthDialog } from "../AuthDialog";
+import { useLocalGraphUpload } from "../../persistence/useLocalGraphUpload";
+import { pluralize } from "../../utils/math";
+import { UploadDialog } from "../UploadDialog";
 
 interface AccountMenuProps {
     guard: UnsavedGuard;
@@ -19,6 +22,10 @@ export function AccountMenu({ guard }: AccountMenuProps) {
     const [menuOpen, setMenuOpen] = useState(false);
     const [dialogOpen, setDialogOpen] = useState(false);
     const [problem, setProblem] = useState<string | null>(null);
+    const [uploadOpen, setUploadOpen] = useState(false);
+
+    const userId = auth.available && auth.state.status === 'signedIn' ? auth.state.user.id : null;
+    const upload = useLocalGraphUpload(userId);
 
     // Close the menu with Esc, or by clicking outside it.
     useEffect(() => {
@@ -49,6 +56,22 @@ export function AccountMenu({ guard }: AccountMenuProps) {
     function closeDialog() {
         setDialogOpen(false);
         auth.dismissNotice();
+    }
+
+    // The question opens by itself the first time there is something to upload. Opening it from the menu keeps it open,
+    // and so does starting the upload, so the result is not hidden when the list of graphs to upload becomes empty.
+    const showUpload = uploadOpen || upload.shouldOffer;
+
+    function closeUpload() {
+        // However it ended, the question has now been asked once, so it does not come back by itself.
+        upload.dismissOffer();
+        upload.finish();
+        setUploadOpen(false);
+    }
+
+    async function startUpload() {
+        setUploadOpen(true);
+        await upload.upload();
     }
 
     async function signOut() {
@@ -88,6 +111,17 @@ export function AccountMenu({ guard }: AccountMenuProps) {
                             {problem}
                         </p>
                     )}
+                    {upload.pending.length > 0 && (
+                        <Button
+                            icon={Upload}
+                            onClick={() => {
+                                setMenuOpen(false);
+                                setUploadOpen(true);
+                            }} 
+                        >
+                            Upload {pluralize(upload.pending.length, 'graph')} from this device
+                        </Button>
+                    )}
                     <Button icon={LogOut} onClick={() => guard.run(signOut)}>
                         Sign out
                     </Button>
@@ -98,6 +132,14 @@ export function AccountMenu({ guard }: AccountMenuProps) {
                 open={showDialog}
                 notice={sessionEnded ? 'Your session ended. Sign in again to keep saving to your account.' : null} 
                 onClose={closeDialog}
+            />
+
+            <UploadDialog
+                open={showUpload}
+                pending={upload.pending}
+                state={upload.state}
+                onUpload={() => void startUpload()}
+                onClose={closeUpload}
             />
         </div>
     );

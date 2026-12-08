@@ -8,6 +8,8 @@ import { AuthProvider } from './auth/AuthProvider';
 import { ann, createFakeAuthApi } from './auth/fakeAuthApi';
 import { createFakeGraphServer } from './persistence/fakeGraphServer';
 import { Root } from './Root';
+import { createDocument } from './persistence/convert';
+import { getAppStorage } from './persistence/storage';
 
 // The whole sign-in path, from the title bar to where graphs are stored. Only the network is pretend.
 let server: ReturnType<typeof createFakeGraphServer>;
@@ -17,10 +19,15 @@ beforeEach(() => {
   vi.stubGlobal('fetch', server.fetchFn);
 });
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  localStorage.clear();
+
+  // Tests that save graphs "on this device" must not leave them for the next test.
+  const { repository } = await getAppStorage();
+  for (const graph of await repository.list()) await repository.delete(graph.id);
 });
 
 const graphRequests = () => server.requests.filter((request) => request.path.startsWith('/api/graphs'));
@@ -120,5 +127,54 @@ describe('Root', () => {
 
     expect(await screen.findByText(/Your session ended/)).toBeTruthy();
     expect(screen.getByLabelText('Email')).toBeTruthy();
+  });
+
+  it('offers to upload the graphs saved on this device when a guest signs in, and uploads them', async () => {
+    // Two graphs saved while signed out.
+    const device = (await getAppStorage()).repository;
+    for (const name of ['Triangle', 'Square']) {
+      await device.save(
+        createDocument(
+          { directed: false, weighted: false, nodes: [{ id: 'a', x: 1, y: 1, label: 'A' }], edges: [] },
+          name,
+          `id-${name}`,
+          new Date('2026-10-31T09:00:00.000Z'),
+        ),
+      );
+    }
+
+    const user = userEvent.setup();
+    render(
+      <AuthProvider api={createFakeAuthApi()}>
+        <Root />
+      </AuthProvider>,
+    );
+
+    // Sign in through the real dialog.
+    await user.click(await screen.findByRole('button', { name: 'Sign in' }));
+    const signIn = within(await screen.findByRole('dialog'));
+    await user.type(signIn.getByLabelText('Email'), 'ann@example.com');
+    await user.type(signIn.getByLabelText('Password'), 'a long password');
+    await user.click(signIn.getByRole('button', { name: 'Sign in' }));
+
+    // Nothing is on the server yet, and the question opens by itself.
+    await screen.findByRole('heading', { name: 'Upload your graphs?' });
+    expect(server.stored.size).toBe(0);
+    await user.click(screen.getByRole('button', { name: 'Upload 2 graphs' }));
+
+    // While it works there is a different status message, so wait for the result itself.
+    await screen.findByText('Uploaded 2 graphs to your account.');
+    expect([...server.stored.keys()].sort()).toEqual(['id-Square', 'id-Triangle']);
+    const puts = server.requests.filter((request) => request.method === 'PUT');
+    expect(puts).toHaveLength(2);
+    expect(puts.every((request) => request.body?.revision === 0)).toBe(true);
+
+    // The account's list now shows them, and the copies on the device are still there.
+    await user.click(screen.getByRole('button', { name: 'Done' }));
+    await openMyGraphs(user);
+    const saved = within(screen.getByRole('region', { name: 'Saved graphs' }));
+    expect(await saved.findByText('Triangle')).toBeTruthy();
+    expect(saved.getByText('Square')).toBeTruthy();
+    expect((await device.list()).length).toBe(2);
   });
 });
