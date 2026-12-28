@@ -1,0 +1,32 @@
+.banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+}
+
+.banner[data-tone='problem'] {
+  border-color: var(--danger-text);
+}
+
+.text {
+  flex: 1 1 260px;
+  margin: 0;
+}
+
+.problem {
+  color: var(--danger-text);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

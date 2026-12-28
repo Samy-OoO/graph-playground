@@ -23,4 +23,21 @@ export type StoredGraph = GraphInput & {
 export type SaveResult = 
     | { ok: true; graph: StoredGraph }
     | { ok: false; reason: 'not_found' }
+    | { ok: false; reason: 'limit_reached' }
     | { ok: false; reason: 'conflict'; current: StoredGraph };
+
+export type ShareStatus = { shared: boolean; slug: string | null };
+
+export type SharedGraph = {
+    slug: string; 
+    name: string; 
+    graph: Graph; 
+    schemaVersion: number; 
+    createdAt: string; 
+    updatedAt: string;
+};
+
+export type ForkResult = 
+    | { ok: true; graph: StoredGraph }
+    | { ok: false; reason: 'not_found' }
+    | { ok: false; reason: 'limit_reached' };

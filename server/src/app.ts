@@ -6,6 +6,7 @@ import { apiNotFound, errorHandler } from './http/errorHandler';
 import cookieParser from 'cookie-parser';
 import { createAuthRouter } from './auth/authRoutes';
 import type { AuthService } from './auth/authService';
+import { createSharedRouter } from './graphs/sharedRoutes';
 
 // Everything the app needs from the outside. Passing it in (instead of creating it in here)
 // lets tests use an in-memory database and lets real login replace the placeholder later.
@@ -16,10 +17,11 @@ export type AppDependencies = {
     authenticate: RequestHandler;
     secureCookies: boolean;
     authRateLimit: { windowMs: number; limit: number };
+    sharedRateLimit: { windowMs: number; limit: number };
 };
 
 // Builds the Express app but does not start listening, so tests can use it without a port.
-export function createApp({ graphs, auth, authenticate, secureCookies, authRateLimit }: AppDependencies) {
+export function createApp({ graphs, auth, authenticate, secureCookies, authRateLimit, sharedRateLimit }: AppDependencies) {
     const app = express();
 
     // Reads JSON request bodies. The size limit comes from the same LIMITS the client uses.
@@ -39,6 +41,9 @@ export function createApp({ graphs, auth, authenticate, secureCookies, authRateL
     // Everything under /api/graphs goes through authenticate first.
     app.use('/api/graphs', authenticate, createGraphRouter(graphs));
 
+    // Graphs shared by link: anybody can look, and signed-in users can copy them into their own account.
+    app.use('/api/shared', createSharedRouter({ graphs, authenticate, rateLimit: sharedRateLimit }));
+    
     // These two must come last: they catch whatever nothing abve handled.
     app.use('/api', apiNotFound);
     app.use(errorHandler);

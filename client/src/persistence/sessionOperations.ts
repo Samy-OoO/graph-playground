@@ -146,6 +146,20 @@ export async function saveGraphAs(
     return { id: document.id, name: document.name, createdAt: document.createdAt, saved: document };
 }
 
+// The user chose to take the version that was saved somewhere else. Their unsaved changes are thrown away.
+// Reading the graph also lets the repository learn which version is the newest, so that saving later builds on it.
+export async function loadLatest(stores: Stores, info: SessionInfo): Promise<OpenedGraph> {
+    const latest = await stores.repository.get(info.id);
+    if (latest === null) throw new Error('This graph no longer exists. It was deleted somewhere else.');
+
+    try {
+        await stores.drafts.delete(info.id);
+    } catch (error) {
+        console.warn('The latest version ws loaded, but the old draft could not be removed: ', error);
+    }
+    return openedFromDocument(latest);
+}
+
 export async function revertGraph(stores: Stores, info: SessionInfo): Promise<OpenedGraph> {
     await stores.drafts.delete(info.id);
     if (info.saved === null) {

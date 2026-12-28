@@ -1,9 +1,10 @@
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, count, desc, eq, sql } from 'drizzle-orm';
 import type { Db } from "../db/connection";
 import { graphs, type GraphRow } from "../db/schema";
 import type { GraphRepository } from "./graphRepository";
-import type { StoredGraph } from "./types";
-import { CURRENT_SCHEMA_VERSION } from '@graph-playground/shared';
+import type { ShareStatus, StoredGraph } from "./types";
+import { CURRENT_SCHEMA_VERSION, LIMITS } from '@graph-playground/shared';
+import { randomBytes, randomUUID } from 'node:crypto';
 
 function toStoredGraph(row: GraphRow): StoredGraph {
     return {
@@ -17,8 +18,16 @@ function toStoredGraph(row: GraphRow): StoredGraph {
     };
 }
 
+function toShareStatus(row: GraphRow): ShareStatus {
+    const shared = row.isPublic && row.shareSlug !== null;
+    return { shared, slug: shared? row.shareSlug : null };
+}
 
-export function createGraphRepository(db: Db): GraphRepository {
+function newSlug(): string {
+    return randomBytes(12).toString('base64url');
+}
+
+export function createGraphRepository(db: Db, clock: () => string = () => new Date().toISOString()): GraphRepository {
     async function get(ownerId: string, id: string) {
         const row = db
             .select()
@@ -28,6 +37,25 @@ export function createGraphRepository(db: Db): GraphRepository {
         return row ? toStoredGraph(row) : null;
     }
 
+    function countGraphs(ownerId: string): number {
+        return db.select({ value: count() }).from(graphs).where(eq(graphs.ownerId, ownerId)).get()?.value ?? 0;
+    }
+
+    function findOwned(ownerId: string, id: string) {
+        return db
+            .select()
+            .from(graphs)
+            .where(and(eq(graphs.id, id), eq(graphs.ownerId, ownerId)))
+            .get();
+    }
+
+    function findShared(slug: string) {
+        return db
+            .select()
+            .from(graphs)
+            .where(and(eq(graphs.shareSlug, slug), eq(graphs.isPublic, true)))
+            .get();
+    }
 
     return {
         async list(ownerId) {
@@ -42,10 +70,14 @@ export function createGraphRepository(db: Db): GraphRepository {
 
         get,
 
-
         async save(ownerId, input, expectedRevision) {
             if (expectedRevision === 0) {
                 // "This graph is new": insert it, unless this owner already has one with that id.
+                const existing = await get(ownerId, input.id);
+                if (existing) return { ok: false, reason: 'conflict', current: existing };
+
+                if (countGraphs(ownerId) >= LIMITS.maxGraphsPerUser) return { ok: false, reason: 'limit_reached' };
+                
                 const [created] = db
                     .insert(graphs)
                     .values({
@@ -99,6 +131,71 @@ export function createGraphRepository(db: Db): GraphRepository {
                 .returning({ id: graphs.id })
                 .all();
             return removed.length > 0;
+        },
+
+        async getShareStatus(ownerId, id) {
+            const row = findOwned(ownerId, id);
+            return row ? toShareStatus(row) : null;
+        },
+
+        async setSharing(ownerId, id, enabled) {
+            const row = findOwned(ownerId, id);
+            if (!row) return null;
+
+            if (enabled) {
+                if (row.isPublic && row.shareSlug) return toShareStatus(row);
+                const [updated] = db
+                    .update(graphs)
+                    .set({ isPublic: true, shareSlug: newSlug() })
+                    .where(and(eq(graphs.id, id), eq(graphs.ownerId, ownerId)))
+                    .returning()
+                    .all();
+                return toShareStatus(updated);
+            }
+
+            const [updated] = db
+                .update(graphs)
+                .set({ isPublic: false, shareSlug: null })
+                .where(and(eq(graphs.id, id), eq(graphs.ownerId, ownerId)))
+                .returning()
+                .all();
+            return toShareStatus(updated);
+        }, 
+
+        async getShared(slug) {
+            const row = findShared(slug);
+            if (!row) return null;
+            return {
+                slug, 
+                name: row.name, 
+                graph: row.data, 
+                schemaVersion: row.schemaVersion, 
+                createdAt: row.updatedAt, 
+                updatedAt: row.updatedAt
+            };
+        },
+
+        async fork(ownerId, slug) {
+            const source = findShared(slug);
+            if (!source) return { ok: false, reason: 'not_found' };
+            if (countGraphs(ownerId) >= LIMITS.maxGraphsPerUser) return { ok: false, reason: 'limit_reached' };
+
+            // A brand-new graph: its own id, the time of the copy, revision 1, and not shared. Nothing ties it to the original.
+            const timestamp = clock();
+            const [created] = db
+                .insert(graphs)
+                .values({
+                    id: randomUUID(), 
+                    ownerId, 
+                    name: source.name, 
+                    data: source.data, 
+                    schemaVersion: source.schemaVersion, 
+                    createdAt: timestamp, 
+                    updatedAt: timestamp
+                })
+                .returning()
+                .all();
+            return { ok: true, graph: toStoredGraph(created) };
         },
     };
 }

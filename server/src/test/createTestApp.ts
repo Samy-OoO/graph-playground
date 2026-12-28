@@ -15,6 +15,10 @@ type Options = {
     // false (the default): every request is "me", no login needed. true: the real cookie sessions.
     realAuthentication?: boolean;
     authRateLimit?: { windowMs: number; limit: number };
+    sharedRateLimit?: { windowMs: number; limit: number };
+
+    // For tests that need to know when a graph was copied.
+    clock?: () => string;
 };
 
 // A complete app on a throwaway in-memory database, plus two users: the one making requests, and someone else.
@@ -53,13 +57,14 @@ export function createTestApp(options: Options = {}) {
         .returning()
         .all();
 
-    const graphs = createGraphRepository(database.db);
+    const graphs = createGraphRepository(database.db, options.clock);
     const app = createApp({
         graphs,
         auth,
         authenticate: options.realAuthentication ? requireUser(auth) : fixedUser(me.id),
         secureCookies: false,
         authRateLimit: options.authRateLimit ?? { windowMs: 60_000, limit: 1000 },
+        sharedRateLimit: options.sharedRateLimit ?? { windowMs: 60_000, limit: 1000 }, 
     });
 
     return {

@@ -5,6 +5,7 @@ import {
     applyDraft, 
     buildDocument, 
     findRecoverableDrafts, 
+    loadLatest, 
     openedFromImport, 
     openGraph, 
     recoverFromDraft, 
@@ -18,8 +19,10 @@ import {
 } from "../persistence/sessionOperations";
 import { useStorage } from "../persistence/useStorage";
 import type { GraphApi } from "./useGraph";
-import { getSaveStatus, hasUnsavedChanges, type SaveActivity } from "../persistence/session";
+import { copyName, getSaveStatus, hasUnsavedChanges, type SaveActivity } from "../persistence/session";
 import { AUTOSAVE_DELAY_MS, useDraftAutosave } from "./useDraftAutosave";
+import { ConflictError } from "../persistence/conflictError";
+
 
 type SessionOptions = {
     // For how long must editing stop before draft is written?
@@ -42,6 +45,8 @@ export function useDocumentSession(graph: GraphApi, { autosaveDelayMs = AUTOSAVE
     const [recoverable, setRecoverable] = useState<Draft[]>([]);
     // Goes up whenever a save changes what is stored, so lists of saved graphs know to reload.
     const [libraryRevision, setLibraryRevision] = useState(0);
+        // The version that won, when a save was refused because the graph was saved again somewhere else.
+    const [conflict, setConflict] = useState<GraphDocument | null>(null);
 
     const dirty = hasUnsavedChanges({ name: info.name, graph: graph.data }, info.saved);
     const status = getSaveStatus(dirty, activity);
@@ -72,6 +77,9 @@ export function useDocumentSession(graph: GraphApi, { autosaveDelayMs = AUTOSAVE
             replaceGraph(opened.graph);
             setActivity('idle');
             setProblem(null);
+            setActivity('idle'); 
+            setProblem(null); 
+            setConflict(null);
         },
         [replaceGraph],
     );
@@ -117,6 +125,12 @@ export function useDocumentSession(graph: GraphApi, { autosaveDelayMs = AUTOSAVE
             return true;
         }
         catch (e) {
+            // Somebody else saved this graph first. That is not a failure to report: the person is asked what to do.
+            if (e instanceof ConflictError) {
+                setActivity('idle');
+                setConflict(e.current);
+                return false;
+            }
             setActivity('failed');
             setProblem(describeProblem(e));
             return false;
@@ -145,6 +159,41 @@ export function useDocumentSession(graph: GraphApi, { autosaveDelayMs = AUTOSAVE
         },
         [activity, storage, info, graph.data],
     );
+
+    // After a conflict: leave things as they are. Saving again asks again.
+    const dismissConflict = useCallback(() => setConflict(null), []);
+
+    // After a conflict: take the other version, and throw away the unsaved changes.
+    const loadTheirs = useCallback(async (): Promise<boolean> => {
+        setConflict(null);
+        try {
+            load(await loadLatest(storage, info));
+            setPending(null);
+            return true;
+        } catch (e) {
+            setProblem(describeProblem(e));
+            return false;
+        }
+    }, [storage, info, load]);
+
+    // After a conflict: keep my version and replace theirs. Reading the latest version first makes the save build on it.
+    // If the graph changed yet again in the meantime, the save is refused again and the question comes back.
+    const keepMine = useCallback(async (): Promise<boolean> => {
+        setConflict(null);
+        try {
+            await storage.repository.get(info.id);
+        } catch (e) {
+            setProblem(describeProblem(e));
+            return false;
+        }
+        return save();
+    }, [storage, info.id, save]);
+
+    // After a conflict: keep both. My version is saved as a new graph, and theirs is left exactly as it is.
+    const keepBoth = useCallback((): Promise<boolean> => {
+        setConflict(null);
+        return saveAs(copyName(info.name));
+    }, [info.name, saveAs]);
 
     const revert = useCallback(async (): Promise<boolean> => {
         try {
@@ -236,12 +285,17 @@ export function useDocumentSession(graph: GraphApi, { autosaveDelayMs = AUTOSAVE
         recoverableGraph: recoverable[0] ?? null,
         recoverableCount: recoverable.length,
         libraryRevision,
+        conflict, 
         persistent: storage.persistent,
         setName,
         newGraph,
         open,
         save,
-        saveAs,
+        saveAs, 
+        dismissConflict, 
+        loadTheirs, 
+        keepMine, 
+        keepBoth, 
         revert,
         restoreDraft,
         discardDraft,

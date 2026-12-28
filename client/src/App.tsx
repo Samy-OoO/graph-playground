@@ -13,6 +13,8 @@ import { useDocumentSession } from './hooks/useDocumentSession';
 import { useUnsavedGuard } from './hooks/useUnsavedGuard';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { LimitNotice } from './components/LimitNotice';
+import { ConflictDialog } from './components/ConflictDialog';
+import { SharedGraphBanner } from './components/SharedGraphBanner';
 
 /**
  * App only wires things together:
@@ -20,7 +22,7 @@ import { LimitNotice } from './components/LimitNotice';
  *   useGraphEditor  – tools, selection, dragging
  *   useAlgorithm    – which algorithm runs, and playback of its steps
  */
-export default function App() {
+export default function App({ sharedSlug = null }: { sharedSlug?: string | null } = {}) {
   const graph = useGraph();
   const editor = useGraphEditor(graph);
   const algorithm = useAlgorithm(graph);
@@ -32,6 +34,15 @@ export default function App() {
       <AppHeader session={session} guard={guard} />
     
       <main className={styles.app}>
+        {sharedSlug && (
+          <SharedGraphBanner
+            slug={sharedSlug}
+            session={session}
+            working={{ name: session.name, graph: graph.data }}
+            guard={guard}
+          />
+        )}
+        
         <SessionNotices session={session} guard={guard} />
         <LimitNotice nodeCount={graph.nodes.length} edgeCount={graph.edges.length} />
 
@@ -47,6 +58,16 @@ export default function App() {
           open={editor.pendingEdge !== null}
           onSubmit={editor.confirmEdgeWeight}
           onCancel={editor.cancelEdge}
+        />
+
+        <ConflictDialog
+          theirs={session.conflict}
+          mine={{ name: session.name, nodeCount: graph.nodes.length, edgeCount: graph.edges.length }}
+          busy={session.status === 'saving'}
+          onLoadTheirs={() => void session.loadTheirs()}
+          onKeepMine={() => void session.keepMine()}
+          onKeepBoth={() => void session.keepBoth()}
+          onClose={session.dismissConflict}
         />
 
         <ConfirmDialog

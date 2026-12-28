@@ -34,6 +34,7 @@ createApp({
   secureCookies: config.isProduction, 
   // 10 failed attempts per IP address per 15 minutes.
   authRateLimit: { windowMs: 15 * 60 * 1000, limit: 10 }, 
+  sharedRateLimit: { windowMs: 60 * 1000, limit: 120 }, 
 }).listen(config.port, () => {
   console.log(`Server listening on http://localhost:${config.port}`);
 });

@@ -1,4 +1,4 @@
-import { describeIssues, saveGraphSchema } from '@graph-playground/shared';
+import { describeIssues, LIMITS,  saveGraphSchema } from '@graph-playground/shared';
 import { Router, type Response } from 'express';
 import type { GraphRepository } from './graphRepository';
 
@@ -38,7 +38,12 @@ export function createGraphRouter(graphs: GraphRepository): Router {
 
         if (result.ok) return res.status(revision === 0 ? 201 : 200).json(result.graph)
         if (result.reason ===  'not_found') return sendNotFound(res);
-
+        if (result.reason === 'limit_reached') {
+            res.status(403).json({
+                error: `You have reached the limit of ${LIMITS.maxGraphsPerUser} graphs. Delete some to save more.`, 
+            });
+            return;
+        }
         // 409 Conflict: the graph changes since the client last saw it. Send the current version do the UI can offer a choice.
         res.status(409).json({ 
             error: 'This graph was changed somewhere else since you opened it.',
@@ -50,6 +55,24 @@ export function createGraphRouter(graphs: GraphRepository): Router {
         const removed = await graphs.delete(currentUserId(res), req.params.id);
         if (!removed) return sendNotFound(res);
         res.status(204).end();
+    });
+
+    router.get('/:id/share', async (req, res) => {
+        const status = await graphs.getShareStatus(currentUserId(res), req.params.id);
+        if (!status) return sendNotFound(res);
+        res.json(status);
+    });
+
+    router.post('/:id/share', async (req, res) => {
+        const status = await graphs.setSharing(currentUserId(res), req.params.id, true);
+        if (!status) return sendNotFound(res);
+        res.json(status);
+    });
+
+    router.delete('/:id/share', async (req, res) => {
+        const status = await graphs.setSharing(currentUserId(res), req.params.id, false);
+        if (!status) return sendNotFound(res);
+        res.json(status);
     });
 
     return router;

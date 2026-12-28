@@ -1,6 +1,7 @@
 import App from './App';
 import { useAuth } from './auth/useAuth';
 import { StorageProvider } from './persistence/StorageProvider';
+import { parseSharedSlug } from './sharing/shareLink';
 
 export function Root() {
     const { state, sessionEnded } = useAuth();
@@ -10,9 +11,11 @@ export function Root() {
 
     const userId = state.status === 'signedIn' ? state.user.id : null;
 
+    const sharedSlug = parseSharedSlug(window.location.pathname);
+
     return (
         <StorageProvider userId={userId} onUnauthorized={sessionEnded}>
-            <App />
+            <App sharedSlug={sharedSlug} />
         </StorageProvider>
     );
 }

@@ -9,6 +9,7 @@ import { ConfirmDialog } from "../ConfirmDialog";
 import { useState } from "react";
 import { copyName } from "../../persistence/session";
 import { NameDialog } from "../NameDialog";
+import { ShareButton } from "./ShareButton";
 
 interface DocumentControlsProps {
     session: DocumentSession;
@@ -50,6 +51,7 @@ export function DocumentControls({ session, guard }: DocumentControlsProps) {
                 <Button icon={FilePlus} onClick={() => guard.run(session.newGraph)}>
                     New graph
                 </Button>
+                <ShareButton session={session} />
             </div>
 
             <NameDialog
